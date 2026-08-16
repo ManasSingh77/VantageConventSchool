@@ -1,4 +1,5 @@
 import nodemailer from 'nodemailer';
+import dns from 'node:dns';
 import Student from '../models/Student.js';
 import Payment from '../models/Payment.js';
 import NotificationSettings from '../models/NotificationSettings.js';
@@ -23,14 +24,19 @@ function istDayRange(date = new Date()) {
 
 function mailer() {
   if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) return null;
+  const smtpHost = process.env.SMTP_HOST;
   return nodemailer.createTransport({
-    host: process.env.SMTP_HOST,
+    host: smtpHost,
     port: Number(process.env.SMTP_PORT || 587),
     secure: process.env.SMTP_SECURE === 'true',
     family: 4,
+    lookup(hostname, _options, callback) {
+      dns.lookup(hostname, { family: 4, all: false }, callback);
+    },
     connectionTimeout: Number(process.env.SMTP_CONNECTION_TIMEOUT_MS || 15000),
     greetingTimeout: Number(process.env.SMTP_GREETING_TIMEOUT_MS || 10000),
     dnsTimeout: Number(process.env.SMTP_DNS_TIMEOUT_MS || 10000),
+    tls: { servername: smtpHost },
     auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
   });
 }
@@ -75,20 +81,61 @@ function summaryHtml(summary) {
   </div>`;
 }
 
+function maskEmail(value = '') {
+  const email = String(value || '');
+  const at = email.indexOf('@');
+  if (at <= 1) return '***';
+  return `${email[0]}***${email.slice(at - 1)}`;
+}
+
 export async function sendDailySummaryEmail(force = false) {
+  const startedAt = Date.now();
   const settings = await NotificationSettings.findOneAndUpdate({ key: 'default' }, { $setOnInsert: { key: 'default', dailyReportRecipients: [] } }, { upsert: true, new: true });
   const recipients = settings.dailyReportRecipients.filter(Boolean);
+  console.log('[mail] Daily summary requested', {
+    force,
+    recipients: recipients.map(maskEmail),
+    smtpHost: process.env.SMTP_HOST || null,
+    smtpPort: Number(process.env.SMTP_PORT || 587),
+    smtpSecure: process.env.SMTP_SECURE === 'true',
+    smtpUser: maskEmail(process.env.SMTP_USER),
+    nodeEnv: process.env.NODE_ENV || null
+  });
   if (!recipients.length) return { skipped: true, reason: 'No daily report recipients configured' };
   const summary = await todaySummary();
   if (!force && settings.lastDailySummarySentOn === summary.day) return { skipped: true, reason: 'Already sent today' };
   const transport = mailer();
   if (!transport) return { skipped: true, reason: 'SMTP is not configured' };
-  await transport.sendMail({
-    from: process.env.SMTP_FROM || process.env.SMTP_USER,
-    to: recipients,
-    subject: `Vantage daily fee summary - ${summary.day}`,
-    html: summaryHtml(summary)
-  });
+  try {
+    await transport.sendMail({
+      from: process.env.SMTP_FROM || process.env.SMTP_USER,
+      to: recipients,
+      subject: `Vantage daily fee summary - ${summary.day}`,
+      html: summaryHtml(summary)
+    });
+    console.log('[mail] Daily summary sent', {
+      recipients: recipients.map(maskEmail),
+      durationMs: Date.now() - startedAt,
+      day: summary.day
+    });
+  } catch (error) {
+    console.error('[mail] Daily summary send failed', {
+      message: error?.message,
+      code: error?.code,
+      command: error?.command,
+      errno: error?.errno,
+      syscall: error?.syscall,
+      address: error?.address,
+      port: error?.port,
+      responseCode: error?.responseCode,
+      response: error?.response,
+      durationMs: Date.now() - startedAt,
+      smtpHost: process.env.SMTP_HOST || null,
+      smtpPort: Number(process.env.SMTP_PORT || 587),
+      smtpSecure: process.env.SMTP_SECURE === 'true'
+    });
+    throw error;
+  }
   settings.lastDailySummarySentOn = summary.day;
   await settings.save();
   return { sent: true, recipients: recipients.length, day: summary.day };
