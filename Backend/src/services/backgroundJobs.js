@@ -27,6 +27,10 @@ function mailer() {
     host: process.env.SMTP_HOST,
     port: Number(process.env.SMTP_PORT || 587),
     secure: process.env.SMTP_SECURE === 'true',
+    family: 4,
+    connectionTimeout: Number(process.env.SMTP_CONNECTION_TIMEOUT_MS || 15000),
+    greetingTimeout: Number(process.env.SMTP_GREETING_TIMEOUT_MS || 10000),
+    dnsTimeout: Number(process.env.SMTP_DNS_TIMEOUT_MS || 10000),
     auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
   });
 }
