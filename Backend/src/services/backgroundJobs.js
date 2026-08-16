@@ -25,8 +25,7 @@ function istDayRange(date = new Date()) {
 function mailer() {
   if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) return null;
   const smtpHost = process.env.SMTP_HOST;
-  return nodemailer.createTransport({
-    host: smtpHost,
+  const baseOptions = {
     port: Number(process.env.SMTP_PORT || 587),
     secure: process.env.SMTP_SECURE === 'true',
     family: 4,
@@ -38,7 +37,27 @@ function mailer() {
     dnsTimeout: Number(process.env.SMTP_DNS_TIMEOUT_MS || 10000),
     tls: { servername: smtpHost },
     auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
-  });
+  };
+  return {
+    smtpHost,
+    baseOptions,
+    async createTransport() {
+      try {
+        const ipv4 = await dns.promises.resolve4(smtpHost);
+        if (ipv4?.[0]) {
+          console.log('[mail] Resolved SMTP host to IPv4', { smtpHost, resolvedIp: ipv4[0] });
+          return nodemailer.createTransport({ ...baseOptions, host: ipv4[0] });
+        }
+      } catch (error) {
+        console.warn('[mail] IPv4 resolve failed, falling back to hostname', {
+          smtpHost,
+          message: error?.message,
+          code: error?.code
+        });
+      }
+      return nodemailer.createTransport({ ...baseOptions, host: smtpHost });
+    }
+  };
 }
 
 async function todaySummary() {
@@ -104,8 +123,9 @@ export async function sendDailySummaryEmail(force = false) {
   if (!recipients.length) return { skipped: true, reason: 'No daily report recipients configured' };
   const summary = await todaySummary();
   if (!force && settings.lastDailySummarySentOn === summary.day) return { skipped: true, reason: 'Already sent today' };
-  const transport = mailer();
-  if (!transport) return { skipped: true, reason: 'SMTP is not configured' };
+  const mailClient = mailer();
+  if (!mailClient) return { skipped: true, reason: 'SMTP is not configured' };
+  const transport = await mailClient.createTransport();
   try {
     await transport.sendMail({
       from: process.env.SMTP_FROM || process.env.SMTP_USER,
