@@ -5,8 +5,11 @@ import FeeRule from '../models/FeeRule.js';
 import Student from '../models/Student.js';
 import Concession from '../models/Concession.js';
 import Payment from '../models/Payment.js';
+import BusStop from '../models/BusStop.js';
+import NotificationSettings from '../models/NotificationSettings.js';
 import { writeAudit } from '../utils/audit.js';
 import { buildLedger } from './studentController.js';
+import { sendDailySummaryEmail } from '../services/backgroundJobs.js';
 
 function currentAcademicYear(now = new Date()) {
   const start = now.getMonth() < 3 ? now.getFullYear() - 1 : now.getFullYear();
@@ -28,6 +31,65 @@ export async function toggleEmployee(req, res) {
   await writeAudit(req.user._id, 'EMPLOYEE_STATUS_CHANGED', 'User', user._id, { active: user.active });
   res.json({ id: user.id, active: user.active });
 }
+
+export async function listBusStops(_req, res) {
+  res.json(await BusStop.find({ active: { $ne: false } }).sort({ name: 1 }));
+}
+
+export async function createBusStop(req, res) {
+  const name = req.body.name?.trim();
+  if (!name) return res.status(400).json({ message: 'Bus stop name is required' });
+  const busStop = await BusStop.create({ name, createdBy: req.user._id });
+  await writeAudit(req.user._id, 'BUS_STOP_CREATED', 'BusStop', busStop._id, { busStopId: busStop._id, name: busStop.name });
+  res.status(201).json(busStop);
+}
+
+export async function updateBusStop(req, res) {
+  const name = req.body.name?.trim();
+  if (!name) return res.status(400).json({ message: 'Bus stop name is required' });
+  const before = await BusStop.findById(req.params.id).lean();
+  const busStop = await BusStop.findOneAndUpdate({ _id: req.params.id, active: { $ne: false } }, { name, updatedBy: req.user._id }, { new: true, runValidators: true });
+  if (!busStop) return res.status(404).json({ message: 'Bus stop not found' });
+  await writeAudit(req.user._id, 'BUS_STOP_UPDATED', 'BusStop', busStop._id, { busStopId: busStop._id, before, after: busStop.toObject() });
+  res.json(busStop);
+}
+
+export async function deleteBusStop(req, res) {
+  const inUse = await Student.exists({ busStop: req.params.id, active: { $ne: false } });
+  if (inUse) return res.status(400).json({ message: 'This bus stop is assigned to students. Reassign them before deleting.' });
+  const busStop = await BusStop.findOneAndUpdate({ _id: req.params.id, active: { $ne: false } }, { active: false, updatedBy: req.user._id }, { new: true });
+  if (!busStop) return res.status(404).json({ message: 'Bus stop not found' });
+  await writeAudit(req.user._id, 'BUS_STOP_DELETED', 'BusStop', busStop._id, { busStopId: busStop._id, name: busStop.name });
+  res.json({ message: 'Bus stop deleted' });
+}
+
+export async function getNotificationSettings(_req, res) {
+  const settings = await NotificationSettings.findOneAndUpdate(
+    { key: 'default' },
+    { $setOnInsert: { key: 'default', dailyReportRecipients: [] } },
+    { upsert: true, new: true }
+  );
+  res.json({ dailyReportRecipients: settings.dailyReportRecipients, lastDailySummarySentOn: settings.lastDailySummarySentOn || null });
+}
+
+export async function updateNotificationSettings(req, res) {
+  const recipients = Array.isArray(req.body.dailyReportRecipients) ? req.body.dailyReportRecipients : [];
+  const dailyReportRecipients = [...new Set(recipients.map(email => String(email || '').trim().toLowerCase()).filter(Boolean))];
+  const invalid = dailyReportRecipients.find(email => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
+  if (invalid) return res.status(400).json({ message: `Invalid email address: ${invalid}` });
+  const settings = await NotificationSettings.findOneAndUpdate(
+    { key: 'default' },
+    { dailyReportRecipients, updatedBy: req.user._id },
+    { upsert: true, new: true, runValidators: true }
+  );
+  await writeAudit(req.user._id, 'NOTIFICATION_SETTINGS_UPDATED', 'NotificationSettings', settings._id, { dailyReportRecipients });
+  res.json({ dailyReportRecipients: settings.dailyReportRecipients, lastDailySummarySentOn: settings.lastDailySummarySentOn || null });
+}
+
+export async function sendDailySummaryNow(_req, res) {
+  res.json(await sendDailySummaryEmail(true));
+}
+
 export async function saveFeeRules(req, res) {
   const rules = req.body.rules;
   if (!Array.isArray(rules)) return res.status(400).json({ message: 'Rules must be an array' });
@@ -70,9 +132,7 @@ export async function createConcession(req, res) {
   }
   const student = await Student.findById(studentId);
   if (!student) return res.status(404).json({ message: 'Student not found' });
-  if (feeType === 'transport' && !student.transportEnabled) return res.status(400).json({ message: 'This student is not enrolled for school transport' });
   const summary = await buildLedger(student, academicYear);
-  if (!summary.rule) return res.status(400).json({ message: `Configure fee rules for class ${student.className} before adding concession` });
   const quarterRow = summary.ledger.find(row => row.quarter === numericQuarter);
   const grossDue = feeType === 'academic' ? quarterRow.academicGrossDue : quarterRow.transportGrossDue;
   const existingConcession = feeType === 'academic' ? quarterRow.academicConcession : quarterRow.transportConcession;
@@ -93,13 +153,18 @@ export async function feeReport(req, res) {
   const filter = {};
   if (req.query.className) filter.className = req.query.className;
   if (req.query.section) filter.section = req.query.section;
-  if (req.query.transport === 'enabled') filter.transportEnabled = true;
-  if (req.query.transport === 'disabled') filter.transportEnabled = false;
-  if (feeType === 'transport') filter.transportEnabled = true;
-  const students = await Student.find(filter).sort({ className: 1, section: 1, name: 1 }).limit(500);
+  if (req.query.search) {
+    const escaped = req.query.search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    filter.$or = [{ name: new RegExp(escaped, 'i') }, { admissionNumber: new RegExp(escaped, 'i') }];
+  }
+  if (req.query.busStop) filter.busStop = req.query.busStop;
+  filter.active = { $ne: false };
+  const selectedQuarter = req.query.quarter !== undefined && req.query.quarter !== '' ? Number(req.query.quarter) : null;
+  const students = await Student.find(filter).populate('busStop', 'name').sort({ className: 1, section: 1, name: 1 }).limit(500);
   const rows = await Promise.all(students.map(async student => {
     const summary = await buildLedger(student, academicYear, null, feeType);
-    const totals = summary.ledger.reduce((acc, quarter) => ({
+    const reportLedger = selectedQuarter === null ? summary.ledger : summary.ledger.filter(quarter => quarter.quarter === selectedQuarter);
+    const totals = reportLedger.reduce((acc, quarter) => ({
       grossDue: acc.grossDue + quarter.grossDue,
       concession: acc.concession + quarter.concession,
       netDue: acc.netDue + quarter.due,
@@ -111,12 +176,13 @@ export async function feeReport(req, res) {
       student: {
         _id: student._id, name: student.name, admissionNumber: student.admissionNumber,
         className: student.className, section: student.section, fatherName: student.fatherName,
-        mobileNumber: student.mobileNumber, transportEnabled: student.transportEnabled
+        mobileNumber: student.mobileNumber, transportEnabled: student.transportEnabled,
+        busStop: student.busStop ? { _id: student.busStop._id, name: student.busStop.name } : null
       },
-      hasFeeRule: Boolean(summary.rule),
+      hasFeeRule: true,
       activeQuarter: summary.activeQuarter,
       totals,
-      quarters: summary.ledger.map(q => ({
+      quarters: reportLedger.map(q => ({
         quarter: q.quarter, grossDue: q.grossDue, concession: q.concession,
         netDue: q.due, paid: q.paid, remaining: q.remaining, isDue: q.isDue
       }))

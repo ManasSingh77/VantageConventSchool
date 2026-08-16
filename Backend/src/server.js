@@ -7,6 +7,7 @@ import bcrypt from 'bcryptjs';
 import app from './app.js';
 import { connectDatabase } from './config/db.js';
 import User from './models/User.js';
+import { startBackgroundJobs } from './services/backgroundJobs.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -27,4 +28,4 @@ if (existsSync(frontendDist)) {
   app.get(/^(?!\/api).*/, (_req, res) => res.sendFile(path.join(frontendDist, 'index.html')));
 }
 
-app.listen(port, () => console.log(`API running on http://localhost:${port}`));
+app.listen(port, () => { console.log(`API running on http://localhost:${port}`); startBackgroundJobs({ port }); });

@@ -22,6 +22,15 @@ textarea{width:100%;border:1px solid #dce1da;background:#fff;border-radius:10px;
 .warning-text{color:#a93424!important;font-weight:800}
 .title-actions{display:flex;gap:10px;align-items:center}
 .report-heading{display:none}
+.report-tabs{display:flex;gap:10px;padding:12px}
+.report-tabs button{border:1px solid #d7dacd;background:#fff;border-radius:10px;padding:11px 14px;font-weight:800;color:#59655d;display:flex;align-items:center;gap:8px}
+.report-tabs button.active{background:#172d21;color:#fff;border-color:#172d21}
+.fee-cell{display:flex;flex-direction:column;gap:3px;min-width:95px}
+.fee-cell b{font-size:11px}
+.fee-cell small{font-size:9px;color:#7f8982}
+.btn.danger{background:#fff0ed;color:#a93424;border:1px solid #f0c4bc}
+.row-actions{display:flex;gap:7px;align-items:center}
+.status.danger{background:#fff0ed;color:#a93424;display:inline-flex;align-items:center;justify-content:center}
 @media(max-width:900px){.concession-form,.report-filters{grid-template-columns:1fr}.quarter-card dl{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media print{
   body{background:#fff}

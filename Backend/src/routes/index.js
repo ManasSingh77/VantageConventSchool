@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { login, logout, me } from '../controllers/authController.js';
-import { listEmployees, createEmployee, toggleEmployee, saveFeeRules, auditLogs, createConcession, feeReport, dashboardStats } from '../controllers/adminController.js';
-import { listStudents, getStudent, createStudent, updateStudent, feeSummary, recordPayment, updatePayment } from '../controllers/studentController.js';
+import { listEmployees, createEmployee, toggleEmployee, saveFeeRules, auditLogs, createConcession, feeReport, dashboardStats, listBusStops, createBusStop, updateBusStop, deleteBusStop, getNotificationSettings, updateNotificationSettings, sendDailySummaryNow } from '../controllers/adminController.js';
+import { listStudents, getStudent, createStudent, updateStudent, deleteStudent, feeSummary, recordPayment, updatePayment } from '../controllers/studentController.js';
 import FeeRule from '../models/FeeRule.js';
 import { requireAuth, requireAdmin } from '../middleware/auth.js';
 
@@ -9,6 +9,7 @@ const router = Router();
 router.post('/auth/login', login); router.post('/auth/logout', logout); router.get('/auth/me', requireAuth, me);
 router.get('/students', requireAuth, listStudents); router.post('/students', requireAuth, createStudent);
 router.get('/students/:id', requireAuth, getStudent); router.patch('/students/:id', requireAuth, requireAdmin, updateStudent);
+router.delete('/students/:id', requireAuth, requireAdmin, deleteStudent);
 router.get('/students/:id/fees', requireAuth, feeSummary); router.post('/payments', requireAuth, recordPayment);
 router.patch('/payments/:id', requireAuth, requireAdmin, updatePayment);
 router.get('/dashboard-stats', requireAuth, dashboardStats);
@@ -16,6 +17,13 @@ router.get('/fee-rules', requireAuth, async (req, res) => res.json(await FeeRule
 router.put('/admin/fee-rules', requireAuth, requireAdmin, saveFeeRules);
 router.post('/admin/concessions', requireAuth, requireAdmin, createConcession);
 router.get('/admin/fee-report', requireAuth, requireAdmin, feeReport);
+router.get('/bus-stops', requireAuth, listBusStops);
+router.post('/admin/bus-stops', requireAuth, requireAdmin, createBusStop);
+router.patch('/admin/bus-stops/:id', requireAuth, requireAdmin, updateBusStop);
+router.delete('/admin/bus-stops/:id', requireAuth, requireAdmin, deleteBusStop);
+router.get('/admin/notification-settings', requireAuth, requireAdmin, getNotificationSettings);
+router.put('/admin/notification-settings', requireAuth, requireAdmin, updateNotificationSettings);
+router.post('/admin/daily-summary/send', requireAuth, requireAdmin, sendDailySummaryNow);
 router.get('/admin/employees', requireAuth, requireAdmin, listEmployees); router.post('/admin/employees', requireAuth, requireAdmin, createEmployee);
 router.patch('/admin/employees/:id/toggle', requireAuth, requireAdmin, toggleEmployee); router.get('/admin/audit', requireAuth, requireAdmin, auditLogs);
 export default router;

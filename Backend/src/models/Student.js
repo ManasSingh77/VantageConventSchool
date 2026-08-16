@@ -12,7 +12,13 @@ const studentSchema = new mongoose.Schema({
   aadharNumber: { type: String, trim: true },
   relatedDocuments: { type: String, trim: true },
   mobileNumber: { type: String, trim: true }, alternateMobileNumber: { type: String, trim: true },
-  transportEnabled: { type: Boolean, default: false }, active: { type: Boolean, default: true },
+  transportEnabled: { type: Boolean, default: true },
+  busStop: { type: mongoose.Schema.Types.ObjectId, ref: 'BusStop' },
+  previousAcademicBalance: { type: Number, min: 0, default: 0 },
+  previousTransportBalance: { type: Number, min: 0, default: 0 },
+  academicAnnualFee: { type: Number, min: 0, default: 0 },
+  transportAnnualFee: { type: Number, min: 0, default: 0 },
+  active: { type: Boolean, default: true },
   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }
 }, { timestamps: true });
